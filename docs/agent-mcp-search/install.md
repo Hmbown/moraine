@@ -23,9 +23,9 @@ moraine up
 
 `moraine setup` installs the Claude Code and Codex plugins, registers command
 based MCP clients such as Hermes and Kimi CLI, and writes global MCP config for
-OpenCode, Cursor, and Pi Coding Agent when selected. Use the manual sections
-below for project-scoped servers, `--project-only`, or custom environment
-wiring.
+CodeWhale, OpenCode, Cursor, and Pi Coding Agent when selected. Use the manual
+sections below for project-scoped servers, `--project-only`, or custom
+environment wiring.
 
 ## Claude Code plugin marketplace (recommended)
 
@@ -282,6 +282,35 @@ Kimi CLI has built-in MCP configuration commands. Its MCP reference describes
 kimi mcp add --transport stdio moraine -- moraine run mcp
 kimi mcp list
 kimi mcp test moraine
+```
+
+## CodeWhale
+
+CodeWhale reads MCP servers from the `servers` object in `mcp.json`. For global
+use, `moraine setup --mcp-target codewhale` creates or updates
+`~/.codewhale/mcp.json` and enables session ingest from
+`~/.codewhale/sessions/*.json`. You can also place the same server definition in
+`.codewhale/mcp.json` for project-local use.
+
+Equivalent manual config:
+
+```json
+{
+  "servers": {
+    "moraine": {
+      "command": "moraine",
+      "args": ["run", "mcp"],
+      "env": {},
+      "enabled": true
+    }
+  }
+}
+```
+
+Restart CodeWhale after editing MCP config, then verify with:
+
+```bash
+codewhale mcp list
 ```
 
 ## OpenCode

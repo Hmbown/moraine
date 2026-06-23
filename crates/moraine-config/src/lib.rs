@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 pub const KNOWN_INGEST_HARNESSES: &[&str] = &[
     "codex",
     "claude-code",
+    "codewhale",
     "cursor",
     "hermes",
     "kimi-cli",
@@ -29,12 +30,13 @@ pub struct IngestSource {
     /// On-disk trace format: `"jsonl"` (append-only newline-delimited records,
     /// the default used by Codex, Claude Code, Kimi CLI, and Hermes ShareGPT
     /// dumps), `"session_json"` (single-file-per-session JSON rewritten in
-    /// place via atomic rename — used by live Hermes agent sessions),
+    /// place via atomic rename — used by CodeWhale and live Hermes agent sessions),
     /// `"cursor_sqlite"` (polled Cursor `state.vscdb` SQLite databases), or
     /// `"opencode_sqlite"` (polled OpenCode `opencode*.db` SQLite databases).
-    /// Empty means "infer": Hermes `*.json` globs use `session_json`, Cursor
-    /// `.vscdb` globs use `cursor_sqlite`, OpenCode `opencode*.db` globs use
-    /// `opencode_sqlite`, and other sources use `jsonl`.
+    /// Empty means "infer": CodeWhale and Hermes `*.json` globs use
+    /// `session_json`, Cursor `.vscdb` globs use `cursor_sqlite`, OpenCode
+    /// `opencode*.db` globs use `opencode_sqlite`, and other sources use
+    /// `jsonl`.
     #[serde(default)]
     pub format: String,
 }
@@ -433,6 +435,14 @@ fn default_sources() -> Vec<IngestSource> {
             format: String::new(),
         },
         IngestSource {
+            name: "codewhale".to_string(),
+            harness: "codewhale".to_string(),
+            enabled: true,
+            glob: "~/.codewhale/sessions/*.json".to_string(),
+            watch_root: "~/.codewhale/sessions".to_string(),
+            format: SOURCE_FORMAT_SESSION_JSON.to_string(),
+        },
+        IngestSource {
             name: "hermes".to_string(),
             harness: "hermes".to_string(),
             enabled: true,
@@ -506,7 +516,7 @@ fn infer_source_format(harness: &str, glob: &str) -> &'static str {
     }
     let looks_like_json = !glob_lower.ends_with(".jsonl")
         && (glob_lower.ends_with(".json") || glob_lower.contains(".json"));
-    if harness == "hermes" && looks_like_json {
+    if matches!(harness, "codewhale" | "hermes") && looks_like_json {
         SOURCE_FORMAT_SESSION_JSON
     } else {
         SOURCE_FORMAT_JSONL
@@ -1484,7 +1494,7 @@ watch_root = "~/.custom/sessions"
         std::fs::remove_file(&path).ok();
         assert!(
             format!("{err:#}").contains(
-                "expected one of: codex, claude-code, cursor, hermes, kimi-cli, opencode, pi-coding-agent"
+                "expected one of: codex, claude-code, codewhale, cursor, hermes, kimi-cli, opencode, pi-coding-agent"
             ),
             "unexpected error: {err:#}"
         );
@@ -1507,10 +1517,29 @@ watch_root = "~/.claude/projects"
         std::fs::remove_file(&path).ok();
         assert!(
             format!("{err:#}").contains(
-                "expected one of: codex, claude-code, cursor, hermes, kimi-cli, opencode, pi-coding-agent"
+                "expected one of: codex, claude-code, codewhale, cursor, hermes, kimi-cli, opencode, pi-coding-agent"
             ),
             "unexpected error: {err:#}"
         );
+    }
+
+    #[test]
+    fn load_config_accepts_codewhale_harness_value() {
+        let path = write_temp_config(
+            r#"
+[[ingest.sources]]
+name = "codewhale"
+harness = "codewhale"
+enabled = true
+glob = "~/.codewhale/sessions/*.json"
+watch_root = "~/.codewhale/sessions"
+"#,
+            "codewhale-harness",
+        );
+        let cfg = load_config(&path).expect("codewhale harness value should load");
+        std::fs::remove_file(&path).ok();
+        assert_eq!(cfg.ingest.sources[0].harness, "codewhale");
+        assert_eq!(cfg.ingest.sources[0].format, SOURCE_FORMAT_SESSION_JSON);
     }
 
     #[test]

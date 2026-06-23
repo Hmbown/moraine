@@ -1424,6 +1424,196 @@ fn pi_session_header_cwd_is_extracted() {
 }
 
 #[test]
+fn codewhale_session_meta_carries_workspace_model_and_mode() {
+    let record = json!({
+        "type": "session_meta",
+        "timestamp": "2026-06-23T16:00:00Z",
+        "session_id": "cw-session-1",
+        "model": "GLM-5.2",
+        "workspace": "/Users/demo/project",
+        "mode": "yolo",
+        "title": "Wire this into CodeWhale"
+    });
+
+    let out = normalize_record(
+        &record,
+        "codewhale",
+        "codewhale",
+        "/Users/demo/.codewhale/sessions/cw-session-1.json",
+        0,
+        1,
+        0,
+        0,
+        "",
+        "",
+        "",
+    )
+    .expect("codewhale session meta should normalize");
+
+    assert_eq!(
+        out.raw_row.get("session_id").and_then(Value::as_str),
+        Some("cw-session-1")
+    );
+    assert_eq!(
+        out.raw_row.get("cwd").and_then(Value::as_str),
+        Some("/Users/demo/project")
+    );
+    assert_eq!(out.model_hint, "glm-5.2");
+    assert_eq!(out.cwd_hint, "/Users/demo/project");
+    assert_eq!(out.event_rows.len(), 1);
+
+    let row = out.event_rows[0].as_object().unwrap();
+    assert_eq!(
+        row.get("harness").and_then(Value::as_str),
+        Some("codewhale")
+    );
+    assert_eq!(
+        row.get("event_kind").and_then(Value::as_str),
+        Some("session_meta")
+    );
+    assert_eq!(
+        row.get("actor_kind").and_then(Value::as_str),
+        Some("system")
+    );
+    assert_eq!(row.get("model").and_then(Value::as_str), Some("glm-5.2"));
+    assert_eq!(row.get("agent_label").and_then(Value::as_str), Some("yolo"));
+}
+
+#[test]
+fn codewhale_assistant_parts_emit_reasoning_message_and_tool_request() {
+    let record = json!({
+        "type": "session_message",
+        "timestamp": "2026-06-23T16:01:00Z",
+        "session_id": "cw-session-1",
+        "model": "GLM-5.2",
+        "workspace": "/Users/demo/project",
+        "message_index": 1,
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "Need to inspect files."},
+                {"type": "text", "text": "I'll inspect the repo."},
+                {
+                    "type": "tool_use",
+                    "id": "toolu_1",
+                    "name": "exec_shell",
+                    "input": {"command": "ls"}
+                }
+            ]
+        }
+    });
+
+    let out = normalize_record(
+        &record,
+        "codewhale",
+        "codewhale",
+        "/Users/demo/.codewhale/sessions/cw-session-1.json",
+        0,
+        1,
+        2,
+        0,
+        "",
+        "",
+        "",
+    )
+    .expect("codewhale assistant message should normalize");
+
+    assert_eq!(out.event_rows.len(), 3);
+    assert_eq!(out.tool_rows.len(), 1);
+    assert_canonical_reasoning_metadata(&out.event_rows[0]);
+
+    let kinds: Vec<&str> = out
+        .event_rows
+        .iter()
+        .filter_map(|row| row.get("event_kind").and_then(Value::as_str))
+        .collect();
+    assert_eq!(kinds, vec!["reasoning", "message", "tool_call"]);
+    assert!(out.event_rows.iter().all(|row| {
+        row.get("model").and_then(Value::as_str) == Some("glm-5.2")
+            && row.get("cwd").and_then(Value::as_str) == Some("/Users/demo/project")
+    }));
+
+    let tool = out.tool_rows[0].as_object().unwrap();
+    assert_eq!(
+        tool.get("tool_phase").and_then(Value::as_str),
+        Some("request")
+    );
+    assert_eq!(
+        tool.get("tool_call_id").and_then(Value::as_str),
+        Some("toolu_1")
+    );
+    assert_eq!(
+        tool.get("tool_name").and_then(Value::as_str),
+        Some("exec_shell")
+    );
+    let input_json = tool.get("input_json").and_then(Value::as_str).unwrap();
+    let input: Value = serde_json::from_str(input_json).unwrap();
+    assert_eq!(input.get("command").and_then(Value::as_str), Some("ls"));
+}
+
+#[test]
+fn codewhale_tool_result_emits_response_row_and_error_flag() {
+    let record = json!({
+        "type": "session_message",
+        "timestamp": "2026-06-23T16:02:00Z",
+        "session_id": "cw-session-1",
+        "model": "GLM-5.2",
+        "workspace": "/Users/demo/project",
+        "message_index": 2,
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_1",
+                    "content": "permission denied",
+                    "is_error": true
+                }
+            ]
+        }
+    });
+
+    let out = normalize_record(
+        &record,
+        "codewhale",
+        "codewhale",
+        "/Users/demo/.codewhale/sessions/cw-session-1.json",
+        0,
+        1,
+        3,
+        0,
+        "",
+        "",
+        "",
+    )
+    .expect("codewhale tool result should normalize");
+
+    assert_eq!(out.event_rows.len(), 1);
+    assert_eq!(out.tool_rows.len(), 1);
+    let event = out.event_rows[0].as_object().unwrap();
+    assert_eq!(
+        event.get("event_kind").and_then(Value::as_str),
+        Some("tool_result")
+    );
+    assert_eq!(
+        event.get("actor_kind").and_then(Value::as_str),
+        Some("tool")
+    );
+    assert_eq!(event.get("tool_error").and_then(Value::as_u64), Some(1));
+
+    let tool = out.tool_rows[0].as_object().unwrap();
+    assert_eq!(
+        tool.get("tool_phase").and_then(Value::as_str),
+        Some("response")
+    );
+    assert_eq!(tool.get("tool_error").and_then(Value::as_u64), Some(1));
+    assert_eq!(
+        tool.get("output_text").and_then(Value::as_str),
+        Some("permission denied")
+    );
+}
+
+#[test]
 fn harnesses_without_cwd_emit_empty_cwd() {
     let kimi = json!({
         "timestamp": 1775953946.2_f64,

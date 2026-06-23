@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "metadata": {
+    "id": "cw_20260623_demo",
+    "title": "Set up Moraine in CodeWhale",
+    "created_at": "2026-06-23T16:00:00Z",
+    "updated_at": "2026-06-23T16:03:00Z",
+    "message_count": 3,
+    "total_tokens": 1234,
+    "model": "GLM-5.2",
+    "workspace": "/repo/codewhale-demo",
+    "mode": "yolo"
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Can you set up Moraine for CodeWhale?"
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "Need to add MCP config and session ingest."
+        },
+        {
+          "type": "text",
+          "text": "I'll inspect the config surface."
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_ls",
+          "name": "exec_shell",
+          "input": {
+            "command": "ls crates"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_ls",
+          "content": "moraine-config\nmoraine-ingest-core",
+          "is_error": false
+        }
+      ]
+    }
+  ],
+  "system_prompt": "You are CodeWhale."
+}

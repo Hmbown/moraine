@@ -20,6 +20,7 @@ struct GoldenCase {
 #[derive(Clone, Copy)]
 enum GoldenFormat {
     Jsonl,
+    CodeWhaleSessionJson,
     HermesSessionJson,
     /// kv fixture rows ({"key", "value"} JSONL) fed through the production
     /// `synthesize_cursor_sqlite_record` synthesis, exactly as the
@@ -115,7 +116,7 @@ const TOKEN_NATIVE_UNIT_KEYS: &[&str] = &[
     "output_images",
 ];
 
-fn golden_cases() -> [GoldenCase; 9] {
+fn golden_cases() -> [GoldenCase; 10] {
     [
         GoldenCase {
             name: "codex",
@@ -132,6 +133,14 @@ fn golden_cases() -> [GoldenCase; 9] {
             fixture_rel: "fixtures/claude-code/session.jsonl",
             source_file: "/fixtures/claude-code/session.jsonl",
             format: GoldenFormat::Jsonl,
+        },
+        GoldenCase {
+            name: "codewhale",
+            harness: "codewhale",
+            source_name: "golden-codewhale",
+            fixture_rel: "fixtures/codewhale/session.json",
+            source_file: "/fixtures/codewhale/session.json",
+            format: GoldenFormat::CodeWhaleSessionJson,
         },
         GoldenCase {
             name: "kimi_cli",
@@ -371,9 +380,139 @@ fn infer_vendor_from_base_url(base_url: &str) -> &'static str {
 fn normalize_case(case: &GoldenCase) -> Vec<NormalizedRecord> {
     match case.format {
         GoldenFormat::Jsonl => normalize_jsonl(case),
+        GoldenFormat::CodeWhaleSessionJson => normalize_codewhale_session_json(case),
         GoldenFormat::HermesSessionJson => normalize_hermes_session_json(case),
         GoldenFormat::CursorSqlite => normalize_cursor_sqlite(case),
     }
+}
+
+fn normalize_codewhale_session_json(case: &GoldenCase) -> Vec<NormalizedRecord> {
+    let path = fixture_path(case.fixture_rel);
+    let body = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("read fixture {}: {err}", path.display()));
+    let session_doc: Value = serde_json::from_str(&body)
+        .unwrap_or_else(|err| panic!("parse fixture {}: {err}", path.display()));
+    let messages = session_doc
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut synthetic_records = Vec::<(u64, Value)>::new();
+    synthetic_records.push((0, build_codewhale_session_meta_record(&session_doc)));
+    for (idx, message) in messages.iter().enumerate() {
+        synthetic_records.push((
+            idx as u64 + 1,
+            build_codewhale_session_message_record(&session_doc, message, idx as u64),
+        ));
+    }
+
+    let mut session_hint = String::new();
+    let mut model_hint = String::new();
+    let mut cwd_hint = String::new();
+    let mut records = Vec::new();
+    for (line_no, record) in synthetic_records {
+        let normalized = normalize_record(
+            &record,
+            case.source_name,
+            case.harness,
+            case.source_file,
+            0,
+            1,
+            line_no,
+            0,
+            &session_hint,
+            &model_hint,
+            &cwd_hint,
+        )
+        .unwrap_or_else(|err| panic!("normalize {} pseudo-line {line_no}: {err:#}", case.name));
+        session_hint = normalized.session_hint.clone();
+        model_hint = normalized.model_hint.clone();
+        cwd_hint = normalized.cwd_hint.clone();
+        records.push(normalized);
+    }
+
+    records
+}
+
+fn build_codewhale_session_meta_record(session_doc: &Value) -> Value {
+    let metadata = codewhale_metadata(session_doc);
+    let created_at = metadata.get("created_at").cloned().unwrap_or(Value::Null);
+    let updated_at = metadata.get("updated_at").cloned().unwrap_or(Value::Null);
+    let timestamp = if !created_at.as_str().unwrap_or_default().is_empty() {
+        created_at.clone()
+    } else {
+        updated_at.clone()
+    };
+
+    json!({
+        "type": "session_meta",
+        "timestamp": timestamp,
+        "session_id": metadata.get("id").cloned().unwrap_or(Value::Null),
+        "model": metadata.get("model").cloned().unwrap_or(Value::Null),
+        "workspace": metadata.get("workspace").cloned().unwrap_or(Value::Null),
+        "mode": metadata.get("mode").cloned().unwrap_or(Value::Null),
+        "title": metadata.get("title").cloned().unwrap_or(Value::Null),
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "message_count": metadata
+            .get("message_count")
+            .cloned()
+            .unwrap_or_else(|| json!(session_doc_message_count(session_doc))),
+        "total_tokens": metadata.get("total_tokens").cloned().unwrap_or(Value::Null),
+        "cost": metadata.get("cost").cloned().unwrap_or(Value::Null),
+        "schema_version": session_doc.get("schema_version").cloned().unwrap_or(Value::Null),
+        "system_prompt": session_doc.get("system_prompt").cloned().unwrap_or(Value::Null),
+    })
+}
+
+fn build_codewhale_session_message_record(
+    session_doc: &Value,
+    message: &Value,
+    message_index: u64,
+) -> Value {
+    let metadata = codewhale_metadata(session_doc);
+    let created_at = metadata
+        .get("created_at")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let updated_at = metadata
+        .get("updated_at")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let message_ts = message
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let timestamp = if !message_ts.is_empty() {
+        message_ts
+    } else if !updated_at.is_empty() {
+        updated_at
+    } else {
+        created_at
+    };
+
+    json!({
+        "type": "session_message",
+        "timestamp": timestamp,
+        "session_id": metadata.get("id").cloned().unwrap_or(Value::Null),
+        "model": metadata.get("model").cloned().unwrap_or(Value::Null),
+        "workspace": metadata.get("workspace").cloned().unwrap_or(Value::Null),
+        "mode": metadata.get("mode").cloned().unwrap_or(Value::Null),
+        "message_index": message_index,
+        "message": message,
+    })
+}
+
+fn codewhale_metadata(session_doc: &Value) -> &Value {
+    session_doc.get("metadata").unwrap_or(session_doc)
+}
+
+fn session_doc_message_count(session_doc: &Value) -> u64 {
+    session_doc
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|messages| messages.len() as u64)
+        .unwrap_or(0)
 }
 
 /// Mirrors `sqlite_poll::process_cursor_sqlite_db`: each fixture row is one

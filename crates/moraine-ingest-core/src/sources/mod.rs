@@ -2,6 +2,7 @@ use serde_json::Value;
 use std::sync::OnceLock;
 
 pub(crate) mod claude_code;
+pub(crate) mod codewhale;
 pub(crate) mod codex;
 pub(crate) mod cursor;
 pub(crate) mod emitter;
@@ -182,6 +183,7 @@ pub(crate) fn registry() -> &'static SourceRegistry {
         SourceRegistry::new()
             .register(&codex::CODEX)
             .register(&claude_code::CLAUDE_CODE)
+            .register(&codewhale::CODEWHALE)
             .register(&cursor::CURSOR)
             .register(&hermes::HERMES)
             .register(&kimi_cli::KIMI_CLI)

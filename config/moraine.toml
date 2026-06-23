@@ -55,6 +55,14 @@ glob = "~/.claude/projects/**/*.jsonl"
 watch_root = "~/.claude/projects"
 
 [[ingest.sources]]
+name = "codewhale"
+harness = "codewhale"
+enabled = true
+glob = "~/.codewhale/sessions/*.json"
+watch_root = "~/.codewhale/sessions"
+format = "session_json"
+
+[[ingest.sources]]
 name = "kimi-cli"
 harness = "kimi-cli"
 enabled = true

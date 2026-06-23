@@ -92,6 +92,7 @@ fn set_bool(table: &mut Table, key: &str, expected: bool) -> bool {
 #[derive(Debug, Clone, Copy)]
 enum ProbePaths {
     None,
+    CodeWhale,
     OpenCode,
     Cursor,
     Pi,
@@ -101,6 +102,7 @@ impl ProbePaths {
     fn paths(self, home: &Path) -> Vec<PathBuf> {
         match self {
             ProbePaths::None => Vec::new(),
+            ProbePaths::CodeWhale => vec![home.join(".codewhale")],
             ProbePaths::OpenCode => vec![
                 home.join(".config").join("opencode"),
                 home.join(".local").join("share").join("opencode"),
@@ -165,6 +167,14 @@ const CLAUDE_INGEST: [DefaultIngestSource; 1] = [DefaultIngestSource {
     format: None,
 }];
 
+const CODEWHALE_INGEST: [DefaultIngestSource; 1] = [DefaultIngestSource {
+    name: "codewhale",
+    harness: "codewhale",
+    glob: "~/.codewhale/sessions/*.json",
+    watch_root: "~/.codewhale/sessions",
+    format: Some("session_json"),
+}];
+
 const HERMES_INGEST: [DefaultIngestSource; 1] = [DefaultIngestSource {
     name: "hermes",
     harness: "hermes",
@@ -223,7 +233,7 @@ const PI_INGEST: [DefaultIngestSource; 1] = [DefaultIngestSource {
     format: Some("jsonl"),
 }];
 
-const SPECS: [HarnessSpec; 7] = [
+const SPECS: [HarnessSpec; 8] = [
     HarnessSpec {
         target: SetupMcpTarget::ClaudeCode,
         label: "Claude Code",
@@ -231,6 +241,14 @@ const SPECS: [HarnessSpec; 7] = [
         programs: &["claude"],
         probe_paths: ProbePaths::None,
         ingest_sources: &CLAUDE_INGEST,
+    },
+    HarnessSpec {
+        target: SetupMcpTarget::CodeWhale,
+        label: "CodeWhale",
+        setup_kind: "MCP config",
+        programs: &["codewhale"],
+        probe_paths: ProbePaths::CodeWhale,
+        ingest_sources: &CODEWHALE_INGEST,
     },
     HarnessSpec {
         target: SetupMcpTarget::Codex,
@@ -377,6 +395,12 @@ pub(super) fn mcp_plan(
             config_writes: Vec::new(),
             manual_snippet: None,
         },
+        SetupMcpTarget::CodeWhale => McpPlan::write_config(
+            target,
+            home.as_ref()
+                .map(|home| McpConfigWrite::codewhale(home, config_target)),
+            codewhale_snippet(config_target),
+        ),
         SetupMcpTarget::Codex if config_target.requires_explicit_mcp_config() => {
             let command = CommandSpec::new("codex", codex_args(config_target));
             McpPlan::manual(
@@ -569,6 +593,14 @@ impl McpConfigWrite {
         }
     }
 
+    pub(super) fn codewhale(home: &Path, config_target: &ConfigTarget) -> Self {
+        Self {
+            path: home.join(".codewhale").join("mcp.json"),
+            kind: McpConfigKind::CodeWhale,
+            command: mcp_run_args(config_target),
+        }
+    }
+
     pub(super) fn pi(home: &Path, config_target: &ConfigTarget) -> Self {
         Self {
             path: home.join(".pi").join("agent").join("mcp.json"),
@@ -599,6 +631,10 @@ impl McpConfigWrite {
 
     pub(super) fn merge_into(&self, root: &mut Map<String, Value>) -> Result<()> {
         match self.kind {
+            McpConfigKind::CodeWhale => {
+                let servers = object_entry_mut(root, "servers")?;
+                servers.insert("moraine".to_string(), self.server_value());
+            }
             McpConfigKind::Cursor => {
                 let servers = object_entry_mut(root, "mcpServers")?;
                 servers.insert("moraine".to_string(), self.server_value());
@@ -619,6 +655,12 @@ impl McpConfigWrite {
 
     fn server_value(&self) -> Value {
         match self.kind {
+            McpConfigKind::CodeWhale => serde_json::json!({
+                "command": "moraine",
+                "args": self.command.clone(),
+                "env": {},
+                "enabled": true,
+            }),
             McpConfigKind::Cursor => serde_json::json!({
                 "type": "stdio",
                 "command": "moraine",
@@ -648,6 +690,7 @@ impl McpConfigWrite {
 
 #[derive(Debug, Clone, Copy)]
 enum McpConfigKind {
+    CodeWhale,
     Cursor,
     Pi,
     OpenCode,
@@ -656,6 +699,7 @@ enum McpConfigKind {
 impl McpConfigKind {
     fn label(self) -> &'static str {
         match self {
+            McpConfigKind::CodeWhale => "CodeWhale",
             McpConfigKind::Cursor => "Cursor",
             McpConfigKind::Pi => "Pi",
             McpConfigKind::OpenCode => "OpenCode",
@@ -664,7 +708,9 @@ impl McpConfigKind {
 
     fn format(self) -> McpConfigFormat {
         match self {
-            McpConfigKind::Cursor | McpConfigKind::Pi => McpConfigFormat::Json,
+            McpConfigKind::CodeWhale | McpConfigKind::Cursor | McpConfigKind::Pi => {
+                McpConfigFormat::Json
+            }
             McpConfigKind::OpenCode => McpConfigFormat::Jsonc,
         }
     }
@@ -818,6 +864,13 @@ fn kimi_args(config_target: &ConfigTarget) -> Vec<String> {
     ];
     args.extend(mcp_run_args(config_target));
     args
+}
+
+fn codewhale_snippet(config_target: &ConfigTarget) -> String {
+    snippet(
+        "Add this server to ~/.codewhale/mcp.json for global CodeWhale use or .codewhale/mcp.json for a project",
+        Value::Object(McpConfigWrite::codewhale(Path::new("~"), config_target).snippet_root()),
+    )
 }
 
 fn cursor_snippet(config_target: &ConfigTarget) -> String {

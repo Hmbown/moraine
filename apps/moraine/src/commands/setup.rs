@@ -2980,6 +2980,41 @@ watch_root = "~/custom"
     }
 
     #[test]
+    fn codewhale_config_write_merges_global_mcp_json() {
+        let home = temp_path("codewhale-home");
+        let codewhale_dir = home.join(".codewhale");
+        fs::create_dir_all(&codewhale_dir).expect("create codewhale dir");
+        let path = codewhale_dir.join("mcp.json");
+        fs::write(
+            &path,
+            r#"{"servers":{"github":{"command":"gh","args":["mcp"]}},"timeouts":{"connect_timeout":10}}"#,
+        )
+        .expect("write existing codewhale config");
+
+        let target = ConfigTarget {
+            path: PathBuf::from("/tmp/custom.toml"),
+            source: ConfigTargetSource::Cli,
+        };
+        let write = McpConfigWrite::codewhale(&home, &target);
+        let report = apply_mcp_config_write(&write).expect("write codewhale config");
+        assert_eq!(report.action, "updated");
+
+        let value: Value =
+            serde_json::from_str(&fs::read_to_string(&path).expect("read codewhale config"))
+                .expect("codewhale config json");
+        assert_eq!(value["servers"]["github"]["command"], "gh");
+        assert_eq!(value["timeouts"]["connect_timeout"], 10);
+        assert_eq!(value["servers"]["moraine"]["command"], "moraine");
+        assert_eq!(
+            value["servers"]["moraine"]["args"],
+            serde_json::json!(["run", "mcp", "--config", "/tmp/custom.toml"])
+        );
+        assert_eq!(value["servers"]["moraine"]["env"], serde_json::json!({}));
+        assert_eq!(value["servers"]["moraine"]["enabled"], true);
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
     fn opencode_config_write_merges_global_config_with_custom_moraine_config() {
         let home = temp_path("opencode-home");
         let opencode_dir = home.join(".config").join("opencode");

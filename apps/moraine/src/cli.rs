@@ -136,6 +136,9 @@ pub(crate) struct SetupArgs {
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum SetupMcpTarget {
     ClaudeCode,
+    #[serde(rename = "codewhale")]
+    #[value(name = "codewhale")]
+    CodeWhale,
     Codex,
     Hermes,
     KimiCli,
@@ -202,6 +205,8 @@ mod tests {
             "--yes",
             "--dry-run",
             "--mcp-target",
+            "codewhale",
+            "--mcp-target",
             "codex",
             "--mcp-target",
             "opencode",
@@ -221,6 +226,7 @@ mod tests {
                 assert_eq!(
                     setup.mcp_targets,
                     vec![
+                        SetupMcpTarget::CodeWhale,
                         SetupMcpTarget::Codex,
                         SetupMcpTarget::OpenCode,
                         SetupMcpTarget::Cursor,

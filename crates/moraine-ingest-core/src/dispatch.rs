@@ -772,13 +772,13 @@ async fn process_session_json_file(
     // pseudo-record so downstream consumers see harness/model/platform up front.
     let mut synthetic_records: Vec<(u64, Value)> = Vec::new();
     if already_emitted == 0 {
-        synthetic_records.push((0, build_session_meta_record(&session_doc)));
+        synthetic_records.push((0, build_session_meta_record(&session_doc, &work.harness)));
     }
     for idx in already_emitted..message_count {
         let msg = &messages[idx as usize];
         synthetic_records.push((
             idx + 1,
-            build_session_message_record(&session_doc, msg, idx),
+            build_session_message_record(&session_doc, msg, idx, &work.harness),
         ));
     }
 
@@ -880,7 +880,14 @@ async fn process_session_json_file(
     Ok(())
 }
 
-fn build_session_meta_record(session_doc: &Value) -> Value {
+fn build_session_meta_record(session_doc: &Value, harness: &str) -> Value {
+    if harness == "codewhale" {
+        return build_codewhale_session_meta_record(session_doc);
+    }
+    build_hermes_session_meta_record(session_doc)
+}
+
+fn build_hermes_session_meta_record(session_doc: &Value) -> Value {
     let session_id = session_doc
         .get("session_id")
         .and_then(Value::as_str)
@@ -947,7 +954,23 @@ fn build_session_meta_record(session_doc: &Value) -> Value {
     })
 }
 
-fn build_session_message_record(session_doc: &Value, message: &Value, message_index: u64) -> Value {
+fn build_session_message_record(
+    session_doc: &Value,
+    message: &Value,
+    message_index: u64,
+    harness: &str,
+) -> Value {
+    if harness == "codewhale" {
+        return build_codewhale_session_message_record(session_doc, message, message_index);
+    }
+    build_hermes_session_message_record(session_doc, message, message_index)
+}
+
+fn build_hermes_session_message_record(
+    session_doc: &Value,
+    message: &Value,
+    message_index: u64,
+) -> Value {
     let session_id = session_doc
         .get("session_id")
         .and_then(Value::as_str)
@@ -996,6 +1019,110 @@ fn build_session_message_record(session_doc: &Value, message: &Value, message_in
         "message_index": message_index,
         "message": message,
     })
+}
+
+fn build_codewhale_session_meta_record(session_doc: &Value) -> Value {
+    let metadata = codewhale_metadata(session_doc);
+    let session_id = codewhale_metadata_str(metadata, "id");
+    let model = codewhale_metadata_str(metadata, "model");
+    let workspace = codewhale_metadata_str(metadata, "workspace");
+    let mode = codewhale_metadata_str(metadata, "mode");
+    let title = codewhale_metadata_str(metadata, "title");
+    let created_at = codewhale_metadata_str(metadata, "created_at");
+    let updated_at = codewhale_metadata_str(metadata, "updated_at");
+    let timestamp = if !created_at.is_empty() {
+        created_at.clone()
+    } else {
+        updated_at.clone()
+    };
+    let message_count = metadata
+        .get("message_count")
+        .cloned()
+        .unwrap_or_else(|| json!(session_doc_message_count(session_doc)));
+    let total_tokens = metadata.get("total_tokens").cloned().unwrap_or(Value::Null);
+    let cost = metadata.get("cost").cloned().unwrap_or(Value::Null);
+    let schema_version = session_doc
+        .get("schema_version")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let system_prompt = session_doc
+        .get("system_prompt")
+        .cloned()
+        .unwrap_or(Value::Null);
+
+    json!({
+        "type": "session_meta",
+        "timestamp": timestamp,
+        "session_id": session_id,
+        "model": model,
+        "workspace": workspace,
+        "mode": mode,
+        "title": title,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "message_count": message_count,
+        "total_tokens": total_tokens,
+        "cost": cost,
+        "schema_version": schema_version,
+        "system_prompt": system_prompt,
+    })
+}
+
+fn build_codewhale_session_message_record(
+    session_doc: &Value,
+    message: &Value,
+    message_index: u64,
+) -> Value {
+    let metadata = codewhale_metadata(session_doc);
+    let session_id = codewhale_metadata_str(metadata, "id");
+    let model = codewhale_metadata_str(metadata, "model");
+    let workspace = codewhale_metadata_str(metadata, "workspace");
+    let mode = codewhale_metadata_str(metadata, "mode");
+    let created_at = codewhale_metadata_str(metadata, "created_at");
+    let updated_at = codewhale_metadata_str(metadata, "updated_at");
+    let message_ts = message
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let timestamp = if !message_ts.is_empty() {
+        message_ts
+    } else if !updated_at.is_empty() {
+        updated_at
+    } else {
+        created_at
+    };
+
+    json!({
+        "type": "session_message",
+        "timestamp": timestamp,
+        "session_id": session_id,
+        "model": model,
+        "workspace": workspace,
+        "mode": mode,
+        "message_index": message_index,
+        "message": message,
+    })
+}
+
+fn codewhale_metadata(session_doc: &Value) -> &Value {
+    session_doc.get("metadata").unwrap_or(session_doc)
+}
+
+fn codewhale_metadata_str(metadata: &Value, key: &str) -> String {
+    metadata
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn session_doc_message_count(session_doc: &Value) -> u64 {
+    session_doc
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|messages| messages.len() as u64)
+        .unwrap_or(0)
 }
 
 pub(crate) fn source_inode_for_file(source_file: &str, meta: &std::fs::Metadata) -> u64 {
@@ -1447,6 +1574,27 @@ mod tests {
         });
         let body = serde_json::to_string_pretty(&doc).unwrap();
         std::fs::write(path, body).expect("write session file");
+    }
+
+    fn write_codewhale_session_file(path: &PathBuf, messages: &[serde_json::Value]) {
+        let doc = serde_json::json!({
+            "schema_version": 1,
+            "metadata": {
+                "id": "cw-live-test",
+                "title": "CodeWhale integration test",
+                "created_at": "2026-06-23T16:00:00Z",
+                "updated_at": "2026-06-23T16:03:00Z",
+                "message_count": messages.len(),
+                "total_tokens": 321,
+                "model": "GLM-5.2",
+                "workspace": "/Users/demo/project",
+                "mode": "yolo"
+            },
+            "messages": messages,
+            "system_prompt": "you are a test agent"
+        });
+        let body = serde_json::to_string_pretty(&doc).unwrap();
+        std::fs::write(path, body).expect("write codewhale session file");
     }
 
     fn unique_session_file(name: &str) -> PathBuf {
@@ -1912,6 +2060,79 @@ mod tests {
             "unchanged file should produce zero batches; got {} batches",
             second.len(),
         );
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn process_session_json_normalizes_codewhale_session_file() {
+        let path = unique_session_file("codewhale");
+        let source_file = path.to_string_lossy().to_string();
+        let msgs = vec![
+            serde_json::json!({
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "toolu_1",
+                    "name": "exec_shell",
+                    "input": {"command": "pwd"}
+                }]
+            }),
+            serde_json::json!({
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_1",
+                    "content": "/Users/demo/project",
+                    "is_error": false
+                }]
+            }),
+        ];
+        write_codewhale_session_file(&path, &msgs);
+
+        let config = moraine_config::AppConfig::default();
+        let checkpoints = Arc::new(RwLock::new(HashMap::<String, Checkpoint>::new()));
+        let metrics = Arc::new(Metrics::default());
+        let (sink_tx, mut sink_rx) = mpsc::channel::<SinkMessage>(16);
+
+        let work = WorkItem {
+            source_name: "codewhale".to_string(),
+            harness: "codewhale".to_string(),
+            format: "session_json".to_string(),
+            path: source_file.clone(),
+        };
+
+        process_session_json_file(&config, &work, checkpoints, sink_tx, &metrics)
+            .await
+            .expect("codewhale session_json run");
+
+        let batches = drain_batches(&mut sink_rx).await;
+        assert_eq!(batches.len(), 1);
+        let batch = &batches[0];
+        assert_eq!(batch.raw_rows.len(), 3);
+        assert_eq!(batch.event_rows.len(), 3);
+        assert_eq!(batch.tool_rows.len(), 2);
+        assert_eq!(
+            batch.checkpoint.as_ref().expect("checkpoint").last_line_no,
+            2
+        );
+        assert!(batch.event_rows.iter().all(|row| {
+            row.get("harness").and_then(Value::as_str) == Some("codewhale")
+                && row.get("model").and_then(Value::as_str) == Some("glm-5.2")
+                && row.get("cwd").and_then(Value::as_str) == Some("/Users/demo/project")
+        }));
+
+        let phases: Vec<&str> = batch
+            .tool_rows
+            .iter()
+            .filter_map(|row| row.get("tool_phase").and_then(Value::as_str))
+            .collect();
+        assert_eq!(phases, vec!["request", "response"]);
+        let request_input = batch.tool_rows[0]
+            .get("input_json")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        assert!(request_input.contains("\"command\":\"pwd\""));
 
         let _ = fs::remove_file(&path);
     }
