@@ -395,12 +395,24 @@ pub(super) fn mcp_plan(
             config_writes: Vec::new(),
             manual_snippet: None,
         },
-        SetupMcpTarget::CodeWhale => McpPlan::write_config(
+        SetupMcpTarget::CodeWhale => McpPlan {
             target,
-            home.as_ref()
-                .map(|home| McpConfigWrite::codewhale(home, config_target)),
-            codewhale_snippet(config_target),
-        ),
+            action: super::McpAction::Execute,
+            steps: vec![
+                McpPlanStep::required(CommandSpec::new(
+                    "codewhale",
+                    codewhale_args(config_target),
+                ))
+                .with_progress(
+                    "Registering Moraine MCP in CodeWhale",
+                    "CodeWhale MCP registered",
+                    "CodeWhale MCP registration warning",
+                    "CodeWhale MCP registration failed",
+                ),
+            ],
+            config_writes: Vec::new(),
+            manual_snippet: Some(codewhale_snippet(config_target)),
+        },
         SetupMcpTarget::Codex if config_target.requires_explicit_mcp_config() => {
             let command = CommandSpec::new("codex", codex_args(config_target));
             McpPlan::manual(
@@ -753,6 +765,20 @@ pub(super) fn hermes_args(config_target: &ConfigTarget) -> Vec<String> {
         "--args".to_string(),
     ];
     args.extend(mcp_run_args(config_target));
+    args
+}
+
+fn codewhale_args(config_target: &ConfigTarget) -> Vec<String> {
+    let mut args = vec![
+        "mcp".to_string(),
+        "add".to_string(),
+        "moraine".to_string(),
+        "--command".to_string(),
+        "moraine".to_string(),
+    ];
+    for arg in mcp_run_args(config_target) {
+        args.push(format!("--arg={arg}"));
+    }
     args
 }
 

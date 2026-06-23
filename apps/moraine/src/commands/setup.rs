@@ -1331,14 +1331,9 @@ fn execute_mcp_plan_with_progress(
 
     if let Some(first_step) = plan.steps.first() {
         if !runner.command_exists(&first_step.command.program) {
-            progress.target_skipped(
-                plan.target,
-                &format!("{} was not found on PATH", first_step.command.program),
-            );
-            return Ok(McpTargetReport::skipped(
-                plan.target,
-                &format!("{} was not found on PATH", first_step.command.program),
-            ));
+            let reason = format!("{} was not found on PATH", first_step.command.program);
+            progress.target_skipped(plan.target, &reason);
+            return Ok(McpTargetReport::skipped_plan(plan, &reason));
         }
     }
 
@@ -1406,7 +1401,7 @@ fn execute_mcp_plan_with_progress(
             status: SetupStatus::Error,
             commands,
             config_files,
-            manual_snippet: plan.manual_snippet,
+            manual_snippet: None,
             skipped_reason: None,
             warnings,
             error: Some(error),
@@ -1420,7 +1415,7 @@ fn execute_mcp_plan_with_progress(
             status: SetupStatus::Ok,
             commands,
             config_files,
-            manual_snippet: plan.manual_snippet,
+            manual_snippet: None,
             skipped_reason: None,
             warnings,
             error: None,
@@ -2032,13 +2027,20 @@ struct McpTargetReport {
 
 impl McpTargetReport {
     fn planned(plan: McpPlan) -> Self {
+        let commands = plan.commands();
+        let config_files = plan.planned_config_files();
+        let manual_snippet = if matches!(plan.action, McpAction::ManualInstructions) {
+            plan.manual_snippet
+        } else {
+            None
+        };
         Self {
             target: plan.target,
             action: plan.action,
             status: SetupStatus::Planned,
-            commands: plan.commands(),
-            config_files: plan.planned_config_files(),
-            manual_snippet: plan.manual_snippet,
+            commands,
+            config_files,
+            manual_snippet,
             skipped_reason: None,
             warnings: Vec::new(),
             error: None,
@@ -2069,6 +2071,23 @@ impl McpTargetReport {
             commands: Vec::new(),
             config_files: Vec::new(),
             manual_snippet: None,
+            skipped_reason: Some(reason.to_string()),
+            warnings: Vec::new(),
+            error: None,
+            command_results: Vec::new(),
+        }
+    }
+
+    fn skipped_plan(plan: McpPlan, reason: &str) -> Self {
+        let commands = plan.commands();
+        let config_files = plan.planned_config_files();
+        Self {
+            target: plan.target,
+            action: plan.action,
+            status: SetupStatus::Skipped,
+            commands,
+            config_files,
+            manual_snippet: plan.manual_snippet,
             skipped_reason: Some(reason.to_string()),
             warnings: Vec::new(),
             error: None,
@@ -2906,6 +2925,86 @@ watch_root = "~/custom"
             commands[2].args,
             vec!["mcp", "remove", "moraine", "--scope", "user"]
         );
+    }
+
+    #[test]
+    fn codewhale_default_config_uses_native_mcp_add() {
+        let target = ConfigTarget {
+            path: PathBuf::from("/tmp/config.toml"),
+            source: ConfigTargetSource::HomeDefault,
+        };
+        let plan = McpPlan::for_target(SetupMcpTarget::CodeWhale, &target);
+        assert_eq!(plan.action, McpAction::Execute);
+        let commands = plan.commands();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].program, "codewhale");
+        assert_eq!(
+            commands[0].args,
+            vec![
+                "mcp",
+                "add",
+                "moraine",
+                "--command",
+                "moraine",
+                "--arg=run",
+                "--arg=mcp",
+            ]
+        );
+        assert!(plan
+            .manual_snippet
+            .as_deref()
+            .expect("manual fallback")
+            .contains("\"servers\""));
+    }
+
+    #[test]
+    fn codewhale_custom_config_mcp_add_escapes_hyphen_args() {
+        let target = ConfigTarget {
+            path: PathBuf::from("/tmp/custom.toml"),
+            source: ConfigTargetSource::Cli,
+        };
+        let plan = McpPlan::for_target(SetupMcpTarget::CodeWhale, &target);
+        let commands = plan.commands();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(
+            commands[0].args,
+            vec![
+                "mcp",
+                "add",
+                "moraine",
+                "--command",
+                "moraine",
+                "--arg=run",
+                "--arg=mcp",
+                "--arg=--config",
+                "--arg=/tmp/custom.toml",
+            ]
+        );
+    }
+
+    #[test]
+    fn codewhale_missing_cli_reports_manual_json_fallback() {
+        let target = ConfigTarget {
+            path: PathBuf::from("/tmp/config.toml"),
+            source: ConfigTargetSource::HomeDefault,
+        };
+        let plan = McpPlan::for_target(SetupMcpTarget::CodeWhale, &target);
+        let mut runner = FakeRunner::default();
+        let report = execute_mcp_plan(plan, &mut runner).expect("execute codewhale plan");
+
+        assert_eq!(report.status, SetupStatus::Skipped);
+        assert_eq!(target_status_text(&report), "manual");
+        assert!(report
+            .manual_snippet
+            .as_deref()
+            .expect("manual fallback")
+            .contains("~/.codewhale/mcp.json"));
+        assert!(report
+            .skipped_reason
+            .as_deref()
+            .expect("skipped reason")
+            .contains("codewhale was not found on PATH"));
+        assert!(runner.ran.is_empty());
     }
 
     #[test]

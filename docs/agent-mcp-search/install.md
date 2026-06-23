@@ -286,13 +286,29 @@ kimi mcp test moraine
 
 ## CodeWhale
 
-CodeWhale reads MCP servers from the `servers` object in `mcp.json`. For global
-use, `moraine setup --mcp-target codewhale` creates or updates
-`~/.codewhale/mcp.json` and enables session ingest from
-`~/.codewhale/sessions/*.json`. You can also place the same server definition in
-`.codewhale/mcp.json` for project-local use.
+For global use, `moraine setup --mcp-target codewhale` registers Moraine through
+CodeWhale's native MCP CLI and enables session ingest from
+`~/.codewhale/sessions/*.json`.
 
-Equivalent manual config:
+Equivalent manual command:
+
+```bash
+codewhale mcp add moraine --command moraine --arg run --arg mcp
+codewhale mcp list
+```
+
+For a non-default Moraine config, pass the Moraine MCP args as CodeWhale
+`--arg` values:
+
+```bash
+codewhale mcp add moraine --command moraine --arg run --arg mcp --arg=--config --arg=/path/to/moraine.toml
+```
+
+CodeWhale also reads MCP servers from the `servers` object in `mcp.json`. If the
+CLI is unavailable, add this fallback config to `~/.codewhale/mcp.json` for
+global use.
+
+Manual config:
 
 ```json
 {
@@ -307,7 +323,25 @@ Equivalent manual config:
 }
 ```
 
-Restart CodeWhale after editing MCP config, then verify with:
+For project-local use, place the same server definition in `.codewhale/mcp.json`.
+CodeWhale loads project MCP config only for trusted workspaces and defaults
+stdio server `cwd` to the workspace root. To restrict Moraine retrieval to the
+current project, use:
+
+```json
+{
+  "servers": {
+    "moraine": {
+      "command": "moraine",
+      "args": ["run", "mcp", "--project-only"],
+      "env": {},
+      "enabled": true
+    }
+  }
+}
+```
+
+Restart CodeWhale after editing MCP config by hand, then verify with:
 
 ```bash
 codewhale mcp list
