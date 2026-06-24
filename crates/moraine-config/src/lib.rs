@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 pub const KNOWN_INGEST_HARNESSES: &[&str] = &[
     "codex",
     "claude-code",
+    "codewhale",
     "cursor",
     "hermes",
     "kimi-cli",
@@ -479,6 +480,14 @@ fn default_sources() -> Vec<IngestSource> {
             glob: "~/.pi/agent/sessions/**/*.jsonl".to_string(),
             watch_root: "~/.pi/agent/sessions".to_string(),
             format: String::new(),
+        },
+        IngestSource {
+            name: "codewhale".to_string(),
+            harness: "codewhale".to_string(),
+            enabled: true,
+            glob: "~/.codewhale/sessions/*.json".to_string(),
+            watch_root: String::new(),
+            format: SOURCE_FORMAT_SESSION_JSON.to_string(),
         },
     ]
 }
