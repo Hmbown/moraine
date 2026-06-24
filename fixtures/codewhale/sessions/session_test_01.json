@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "metadata": {
+    "id": "da13b054-8eb0-4854-88dd-9c6d081f7ecb",
+    "title": "记住我喜欢咖啡",
+    "created_at": "2026-06-16T12:09:01.123456Z",
+    "updated_at": "2026-06-16T12:09:42.987654Z",
+    "message_count": 6,
+    "total_tokens": 15432,
+    "model": "deepseek-v4-flash",
+    "workspace": "/home/test/project",
+    "mode": "agent",
+    "cost": {
+      "session_cost_usd": 0.0005,
+      "session_cost_cny": 0.0036,
+      "subagent_cost_usd": 0.0,
+      "subagent_cost_cny": 0.0
+    },
+    "cumulative_turn_secs": 41
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        { "type": "text", "text": "记住我喜欢喝咖啡" },
+        { "type": "text", "text": "<turn_meta>\nCurrent date: 2026-06-16\nCurrent mode: agent\n</turn_meta>" }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "用户想让我记住一个偏好信息。我应该创建一个记忆条目来记录这个偏好。"
+        },
+        {
+          "type": "tool_use",
+          "id": "call_test_memory_001",
+          "name": "create_memory",
+          "input": {
+            "key": "user_preference_drink",
+            "value": "coffee"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_test_memory_001",
+          "content": "Memory created successfully",
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "记忆已创建。现在让我回复用户确认。"
+        },
+        {
+          "type": "text",
+          "text": "好的，我已经记住了你喜欢喝咖啡 ☕"
+        },
+        {
+          "type": "tool_use",
+          "id": "call_test_echo_002",
+          "name": "exec_shell",
+          "input": {
+            "command": "echo 'coffee preference saved'"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "call_test_echo_002",
+          "content": "coffee preference saved",
+          "is_error": false
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "已确认偏好记录成功。"
+        },
+        {
+          "type": "text",
+          "text": "已确认！下次你问我的时候，我会记得你爱喝咖啡 😊"
+        }
+      ]
+    }
+  ],
+  "system_prompt": "## 语言要求\n你正在 codewhale 中运行。\n## CONSTITUTION OF CODEWHALE\n..."
+}
